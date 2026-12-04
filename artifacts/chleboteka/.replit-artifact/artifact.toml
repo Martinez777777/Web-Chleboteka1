@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Chlebotéka"
+description = "Responzívna webová stránka pre Chlebotéku s redakčnou administráciou, ktorá umožňuje upravovať ponuku, sekcie, mapu, oznamy, popup okná a logo; pripravená na export a nasadenie na Websupport s PHP a MySQL/MariaDB."
+version = "1.0.0"
+id = "artifacts/chleboteka"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 25089
+
+[services.development]
+run = "pnpm --filter @workspace/chleboteka run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/chleboteka", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/chleboteka/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "25089"
+BASE_PATH = "/"

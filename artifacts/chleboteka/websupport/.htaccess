@@ -1,0 +1,21 @@
+Options -Indexes
+DirectoryIndex index.html
+
+<FilesMatch "^(config\.php|config\.example\.php|README-SK\.md|schema\.mysql\.sql)$">
+  Require all denied
+</FilesMatch>
+
+RewriteEngine On
+RewriteRule ^cms-api/?$ server/api.php [QSA,L]
+RewriteRule ^cms-api/.*$ server/api.php [QSA,L]
+RewriteRule ^robots\.txt$ server/seo-endpoint.php?type=robots [QSA,L]
+RewriteRule ^sitemap\.xml$ server/seo-endpoint.php?type=sitemap [QSA,L]
+RewriteRule ^uploads/ - [L]
+
+RewriteCond %{REQUEST_URI} ^/(ponuka|galeria|kontakt)?/?$
+RewriteRule ^ server/seo-endpoint.php?type=html [QSA,L]
+
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+RewriteRule ^ server/seo-endpoint.php?type=html [QSA,L]

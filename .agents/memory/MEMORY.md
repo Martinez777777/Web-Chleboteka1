@@ -1,0 +1,1 @@
+- [Websupport export architecture](websupport-export.md) — keep production on PHP/MySQL or MariaDB, with SQLite only for the local preview.

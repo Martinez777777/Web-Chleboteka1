@@ -1,0 +1,30 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "oI7v7PCiORizQr9eDMxBw"
+uri = "file://generated-artifacts/chleboteka-websupport.zip"
+type = "unspecified"
+title = "Chlebotéka — Websupport ZIP"
+description = "Hotový balík na nahratie na Websupport; obsahuje web, PHP API, inštalačný návod a ukážkový konfiguračný súbor."
+logical_id = "3b219113-355a-42e9-b052-2a9be2409b09"
+content_hash = "sha256:7bb7abc70e6458dfe9b5851b14db8d42fc347656678ef7c6d44f2ecd67e57612"
+size = 301668
+mtime_ms = 1795907675340
+storage_uri = "gcs://replit-rams-assets-picard/rams/assets/repl:527bf3fc-3e65-43d9-a33b-d7db4375435a/3b219113-355a-42e9-b052-2a9be2409b09/445f002f-428e-40ae-9789-5b7db3faf466"
+storage_version_token = "1795907724434001"
+content_type = "application/octet-stream"
+
+[[outputs]]
+id = "47LflIqfDEsowOVFZQ7XT"
+uri = "file://generated-artifacts/chleboteka-installation-guide.html"
+type = "html"
+title = "Chlebotéka — návod na inštaláciu"
+description = "Samostatný slovenský návod na nahratie a prvé nastavenie webu na Websupporte."
+logical_id = "d0697d2b-e674-4eb7-8ea7-aae5d7cf5871"
+content_hash = "sha256:9e4d55c632ef936d049c26e4d41545c38e4a8976f2fa275ac42212cb5344cb5e"
+size = 3190
+mtime_ms = 1795907701160
+storage_uri = "gcs://replit-rams-assets-picard/rams/assets/repl:527bf3fc-3e65-43d9-a33b-d7db4375435a/d0697d2b-e674-4eb7-8ea7-aae5d7cf5871/9ab408f0-53af-45a5-a201-7cdda046e053"
+storage_version_token = "1795907724972283"
+content_type = "text/html"
