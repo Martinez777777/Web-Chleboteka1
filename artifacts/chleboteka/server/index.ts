@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import express, { type NextFunction, type Request, type Response } from "express";
 import cookieParser from "cookie-parser";
 import multer from "multer";
@@ -17,6 +18,8 @@ import {
 } from "../src/lib/seo";
 
 const SESSION_COOKIE = "chleboteka_admin";
+const IP_HASH_SECRET =
+  process.env.SESSION_SECRET || "local-preview-only-secret-change-before-use";
 const EDITABLE_LOCALES: EditableLanguage[] = ["en", "de", "uk"];
 const SECTION_KEYS = [
   "hero",
@@ -40,17 +43,6 @@ interface AdminUser {
   username: string;
   passwordHash: string;
   mustChangePassword: boolean;
-}
-
-interface LoginAttemptRecord {
-  attempts: number;
-  windowStart: number;
-  blockedUntil: number;
-}
-
-interface UploadedImage {
-  buffer: Buffer;
-  mimeType: string;
 }
 
 function hashPassword(password: string): string {
@@ -600,9 +592,182 @@ function normalizeSiteContent(rawInput: unknown): SiteContent {
   return content;
 }
 
-// In-memory store (ephemeral container runtime)
-let siteContent: SiteContent = defaultSiteContent();
-let lastUpdatedDate = new Date().toISOString().slice(0, 10);
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function mergeDefaultsDeep(
+  current: Record<string, unknown>,
+  defaults: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...current };
+  for (const [key, defaultValue] of Object.entries(defaults)) {
+    if (!(key in merged)) {
+      merged[key] = defaultValue;
+    } else if (isPlainObject(merged[key]) && isPlainObject(defaultValue)) {
+      merged[key] = mergeDefaultsDeep(merged[key], defaultValue);
+    }
+  }
+  return merged;
+}
+
+function mergeSiteContentDefaults(parsed: unknown): SiteContent {
+  if (!isPlainObject(parsed)) {
+    return defaultSiteContent();
+  }
+  const merged = mergeDefaultsDeep(
+    parsed,
+    defaultSiteContent() as unknown as Record<string, unknown>,
+  ) as unknown as SiteContent;
+  if (Array.isArray(merged.notices)) {
+    merged.notices = merged.notices.map((notice) => {
+      if (!isPlainObject(notice)) return notice;
+      const copy = { ...notice } as Record<string, unknown>;
+      delete copy.href;
+      return copy as unknown as SiteContent["notices"][number];
+    });
+  }
+  return merged;
+}
+
+function utcNowDateTime(): string {
+  return new Date().toISOString().slice(0, 19).replace("T", " ");
+}
+
+function initPreviewDatabase(dbPath: string): DatabaseSync {
+  mkdirSync(path.dirname(dbPath), { recursive: true });
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS admin_users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username VARCHAR(80) NOT NULL UNIQUE,
+      password_hash VARCHAR(255) NOT NULL,
+      must_change_password INTEGER NOT NULL DEFAULT 0,
+      created_at VARCHAR(30) NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS site_content (
+      id INTEGER PRIMARY KEY,
+      content_json TEXT NOT NULL,
+      updated_at VARCHAR(30) NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS login_attempts (
+      ip_hash VARCHAR(64) PRIMARY KEY,
+      attempts INTEGER NOT NULL,
+      window_start INTEGER NOT NULL,
+      blocked_until INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      sid VARCHAR(64) PRIMARY KEY,
+      admin_id INTEGER NULL,
+      must_change_password INTEGER NOT NULL DEFAULT 0,
+      csrf_token VARCHAR(128) NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+
+  const columns = db.prepare("PRAGMA table_info(admin_users)").all();
+  const hasMustChange = columns.some(
+    (col) => String(col.name ?? "") === "must_change_password",
+  );
+  if (!hasMustChange) {
+    db.exec(
+      "ALTER TABLE admin_users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0",
+    );
+  }
+
+  const countRow = db
+    .prepare("SELECT COUNT(*) AS cnt FROM admin_users")
+    .get();
+  if (Number(countRow?.cnt ?? 0) === 0) {
+    db.prepare(
+      "INSERT INTO admin_users (username, password_hash, must_change_password, created_at) VALUES (?, ?, 1, ?)",
+    ).run("admin", hashPassword("admin123"), utcNowDateTime());
+  }
+
+  return db;
+}
+
+function readSiteContentData(db: DatabaseSync): {
+  content: SiteContent;
+  updatedAtDate: string;
+} {
+  const row = db
+    .prepare("SELECT content_json, updated_at FROM site_content WHERE id = 1")
+    .get();
+  const fallbackDate = new Date().toISOString().slice(0, 10);
+  if (!row || typeof row.content_json !== "string") {
+    return { content: defaultSiteContent(), updatedAtDate: fallbackDate };
+  }
+  const rawDate = String(row.updated_at ?? "").slice(0, 10);
+  const updatedAtDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+    ? rawDate
+    : fallbackDate;
+  try {
+    const parsed: unknown = JSON.parse(row.content_json);
+    return {
+      content: mergeSiteContentDefaults(parsed),
+      updatedAtDate,
+    };
+  } catch {
+    return { content: defaultSiteContent(), updatedAtDate };
+  }
+}
+
+function saveSiteContent(db: DatabaseSync, content: SiteContent): string {
+  const now = utcNowDateTime();
+  db.prepare(
+    `INSERT INTO site_content (id, content_json, updated_at)
+     VALUES (1, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       content_json = excluded.content_json,
+       updated_at = excluded.updated_at`,
+  ).run(JSON.stringify(content), now);
+  return now.slice(0, 10);
+}
+
+function getAdminCount(db: DatabaseSync): number {
+  const row = db.prepare("SELECT COUNT(*) AS cnt FROM admin_users").get();
+  return Number(row?.cnt ?? 0);
+}
+
+function getAdminById(db: DatabaseSync, id: number): AdminUser | null {
+  const row = db
+    .prepare(
+      "SELECT id, username, password_hash, must_change_password FROM admin_users WHERE id = ?",
+    )
+    .get(id);
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    username: String(row.username),
+    passwordHash: String(row.password_hash),
+    mustChangePassword: Boolean(Number(row.must_change_password ?? 0)),
+  };
+}
+
+function getFirstAdmin(db: DatabaseSync): AdminUser | null {
+  const row = db
+    .prepare(
+      "SELECT id, username, password_hash, must_change_password FROM admin_users ORDER BY id ASC LIMIT 1",
+    )
+    .get();
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    username: String(row.username),
+    passwordHash: String(row.password_hash),
+    mustChangePassword: Boolean(Number(row.must_change_password ?? 0)),
+  };
+}
+
+function hashClientIp(req: Request): string {
+  const ip = req.ip || "unknown";
+  return crypto
+    .createHmac("sha256", IP_HASH_SECRET)
+    .update(ip)
+    .digest("hex");
+}
 
 function requestOrigin(req: Request): string {
   const protoHeader = req.get("x-forwarded-proto")?.split(",")[0]?.trim();
@@ -666,17 +831,6 @@ function injectSeoIntoHtml(
 
   return stripped.replace("</head>", `    ${headTags}\n  </head>`);
 }
-const adminUsers: AdminUser[] = [
-  {
-    id: 1,
-    username: "admin",
-    passwordHash: hashPassword("admin123"),
-    mustChangePassword: true,
-  },
-];
-const sessions = new Map<string, SessionData>();
-const loginAttempts = new Map<string, LoginAttemptRecord>();
-const uploadedImages = new Map<string, UploadedImage>();
 
 function cookieOptions(req: Request) {
   const isHttps =
@@ -690,33 +844,60 @@ function cookieOptions(req: Request) {
   };
 }
 
-function getOrCreateSession(req: Request, res: Response): {
+function getOrCreateSession(
+  db: DatabaseSync,
+  req: Request,
+  res: Response,
+): {
   sid: string;
   session: SessionData;
 } {
+  const now = Math.floor(Date.now() / 1000);
   const existingSid = req.cookies?.[SESSION_COOKIE];
-  if (typeof existingSid === "string" && sessions.has(existingSid)) {
-    return { sid: existingSid, session: sessions.get(existingSid)! };
+  if (typeof existingSid === "string" && /^[a-f0-9]{16,128}$/.test(existingSid)) {
+    const row = db
+      .prepare(
+        "SELECT admin_id, must_change_password, csrf_token FROM admin_sessions WHERE sid = ?",
+      )
+      .get(existingSid);
+    if (row && typeof row.csrf_token === "string") {
+      db.prepare("UPDATE admin_sessions SET updated_at = ? WHERE sid = ?").run(
+        now,
+        existingSid,
+      );
+      return {
+        sid: existingSid,
+        session: {
+          adminId: row.admin_id === null ? null : Number(row.admin_id),
+          mustChangePassword: Boolean(Number(row.must_change_password ?? 0)),
+          csrfToken: row.csrf_token,
+        },
+      };
+    }
   }
+
+  db.prepare("DELETE FROM admin_sessions WHERE updated_at < ?").run(
+    now - 604800,
+  );
   const sid = crypto.randomBytes(24).toString("hex");
   const session: SessionData = {
     adminId: null,
     mustChangePassword: false,
     csrfToken: crypto.randomBytes(32).toString("hex"),
   };
-  sessions.set(sid, session);
+  db.prepare(
+    "INSERT INTO admin_sessions (sid, admin_id, must_change_password, csrf_token, updated_at) VALUES (?, NULL, 0, ?, ?)",
+  ).run(sid, session.csrfToken, now);
   res.cookie(SESSION_COOKIE, sid, cookieOptions(req));
   return { sid, session };
 }
 
-function getAdminSessionPayload(session: SessionData) {
+function getAdminSessionPayload(db: DatabaseSync, session: SessionData) {
   const admin =
-    session.adminId !== null
-      ? adminUsers.find((u) => u.id === session.adminId) ?? null
-      : null;
+    session.adminId !== null ? getAdminById(db, session.adminId) : null;
   return {
     authenticated: admin !== null,
-    setupRequired: adminUsers.length === 0,
+    setupRequired: getAdminCount(db) === 0,
     username: admin ? admin.username : null,
     mustChangePassword: admin ? admin.mustChangePassword : false,
     csrfToken: session.csrfToken,
@@ -732,6 +913,7 @@ function requireCsrf(req: Request, session: SessionData): boolean {
 }
 
 function requireAdmin(
+  db: DatabaseSync,
   res: Response,
   session: SessionData,
   allowPasswordChange = false,
@@ -740,7 +922,7 @@ function requireAdmin(
     res.status(401).json({ error: "Na túto akciu sa musíte prihlásiť." });
     return null;
   }
-  const admin = adminUsers.find((u) => u.id === session.adminId) ?? null;
+  const admin = getAdminById(db, session.adminId);
   if (!admin) {
     res.status(401).json({ error: "Na túto akciu sa musíte prihlásiť." });
     return null;
@@ -791,27 +973,38 @@ function detectImageExtension(buffer: Buffer): {
   return null;
 }
 
+const UPLOAD_MIME_BY_EXT: Record<string, string> = {
+  jpg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+};
+
 async function startServer() {
   const app = express();
   const projectRoot = path.resolve(import.meta.dirname, "..");
+  const dataDir = path.join(import.meta.dirname, "data");
+  const uploadsDir = path.join(dataDir, "uploads");
+  mkdirSync(uploadsDir, { recursive: true });
+  const db = initPreviewDatabase(path.join(dataDir, "preview.sqlite"));
 
   app.use(cookieParser());
   app.use(express.json({ limit: "1mb" }));
 
   // CMS API
   app.get("/cms-api/site", (_req, res) => {
+    const { content } = readSiteContentData(db);
     res.setHeader("Cache-Control", "no-store, max-age=0");
-    res.json(publicSiteContent(siteContent));
+    res.json(publicSiteContent(content));
   });
 
   app.get("/cms-api/admin/session", (req, res) => {
-    const { session } = getOrCreateSession(req, res);
+    const { session } = getOrCreateSession(db, req, res);
     res.setHeader("Cache-Control", "no-store, max-age=0");
-    res.json(getAdminSessionPayload(session));
+    res.json(getAdminSessionPayload(db, session));
   });
 
   app.post("/cms-api/admin/login", (req, res) => {
-    const { sid, session } = getOrCreateSession(req, res);
+    const { sid, session } = getOrCreateSession(db, req, res);
     if (!requireCsrf(req, session)) {
       res.status(403).json({
         error: "Bezpečnostná kontrola vypršala. Obnovte stránku a skúste znova.",
@@ -819,10 +1012,14 @@ async function startServer() {
       return;
     }
 
-    const ip = req.ip || "unknown";
+    const ipHash = hashClientIp(req);
     const now = Math.floor(Date.now() / 1000);
-    const attempt = loginAttempts.get(ip);
-    if (attempt && attempt.blockedUntil > now) {
+    const attempt = db
+      .prepare(
+        "SELECT attempts, window_start, blocked_until FROM login_attempts WHERE ip_hash = ?",
+      )
+      .get(ipHash);
+    if (attempt && Number(attempt.blocked_until ?? 0) > now) {
       res.status(429).json({
         error: "Príliš veľa pokusov. Skúste sa prihlásiť neskôr.",
       });
@@ -831,68 +1028,82 @@ async function startServer() {
 
     const password =
       typeof req.body?.password === "string" ? req.body.password : "";
-    const admin = adminUsers[0];
+    const admin = getFirstAdmin(db);
     if (!admin || !verifyPassword(password, admin.passwordHash)) {
-      const nextAttempts =
-        !attempt || now - attempt.windowStart > 900 ? 1 : attempt.attempts + 1;
-      const windowStart =
-        !attempt || now - attempt.windowStart > 900 ? now : attempt.windowStart;
-      loginAttempts.set(ip, {
-        attempts: nextAttempts,
-        windowStart,
-        blockedUntil: nextAttempts >= 5 ? now + 900 : 0,
-      });
+      const prevWindow = Number(attempt?.window_start ?? 0);
+      const prevAttempts = Number(attempt?.attempts ?? 0);
+      const windowExpired = !attempt || now - prevWindow > 900;
+      const nextAttempts = windowExpired ? 1 : prevAttempts + 1;
+      const windowStart = windowExpired ? now : prevWindow;
+      const blockedUntil = nextAttempts >= 5 ? now + 900 : 0;
+      db.prepare(
+        `INSERT INTO login_attempts (ip_hash, attempts, window_start, blocked_until)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(ip_hash) DO UPDATE SET
+           attempts = excluded.attempts,
+           window_start = excluded.window_start,
+           blocked_until = excluded.blocked_until`,
+      ).run(ipHash, nextAttempts, windowStart, blockedUntil);
       res.status(401).json({ error: "Meno alebo heslo nie je správne." });
       return;
     }
 
-    loginAttempts.delete(ip);
-    sessions.delete(sid);
+    db.prepare("DELETE FROM login_attempts WHERE ip_hash = ?").run(ipHash);
+    db.prepare("DELETE FROM admin_sessions WHERE sid = ?").run(sid);
     const nextSid = crypto.randomBytes(24).toString("hex");
     const nextSession: SessionData = {
       adminId: admin.id,
       mustChangePassword: admin.mustChangePassword,
       csrfToken: crypto.randomBytes(32).toString("hex"),
     };
-    sessions.set(nextSid, nextSession);
+    db.prepare(
+      "INSERT INTO admin_sessions (sid, admin_id, must_change_password, csrf_token, updated_at) VALUES (?, ?, ?, ?, ?)",
+    ).run(
+      nextSid,
+      admin.id,
+      admin.mustChangePassword ? 1 : 0,
+      nextSession.csrfToken,
+      now,
+    );
     res.cookie(SESSION_COOKIE, nextSid, cookieOptions(req));
-    res.json(getAdminSessionPayload(nextSession));
+    res.json(getAdminSessionPayload(db, nextSession));
   });
 
   app.post("/cms-api/admin/logout", (req, res) => {
-    const { sid, session } = getOrCreateSession(req, res);
+    const { sid, session } = getOrCreateSession(db, req, res);
     if (!requireCsrf(req, session)) {
       res.status(403).json({
         error: "Bezpečnostná kontrola vypršala. Obnovte stránku a skúste znova.",
       });
       return;
     }
-    if (!requireAdmin(res, session, true)) return;
-    sessions.delete(sid);
+    if (!requireAdmin(db, res, session, true)) return;
+    db.prepare("DELETE FROM admin_sessions WHERE sid = ?").run(sid);
     res.clearCookie(SESSION_COOKIE, cookieOptions(req));
     res.json({ success: true });
   });
 
   app.get("/cms-api/admin/site", (req, res) => {
-    const { session } = getOrCreateSession(req, res);
-    if (!requireAdmin(res, session)) return;
+    const { session } = getOrCreateSession(db, req, res);
+    if (!requireAdmin(db, res, session)) return;
+    const { content } = readSiteContentData(db);
     res.setHeader("Cache-Control", "no-store, max-age=0");
-    res.json(siteContent);
+    res.json(content);
   });
 
   app.put("/cms-api/admin/site", (req, res) => {
-    const { session } = getOrCreateSession(req, res);
+    const { session } = getOrCreateSession(db, req, res);
     if (!requireCsrf(req, session)) {
       res.status(403).json({
         error: "Bezpečnostná kontrola vypršala. Obnovte stránku a skúste znova.",
       });
       return;
     }
-    if (!requireAdmin(res, session)) return;
+    if (!requireAdmin(db, res, session)) return;
     try {
-      siteContent = normalizeSiteContent(req.body);
-      lastUpdatedDate = new Date().toISOString().slice(0, 10);
-      res.json(siteContent);
+      const normalized = normalizeSiteContent(req.body);
+      saveSiteContent(db, normalized);
+      res.json(normalized);
     } catch (error) {
       const status =
         typeof (error as { statusCode?: number }).statusCode === "number"
@@ -908,14 +1119,14 @@ async function startServer() {
   });
 
   app.put("/cms-api/admin/password", (req, res) => {
-    const { session } = getOrCreateSession(req, res);
+    const { session } = getOrCreateSession(db, req, res);
     if (!requireCsrf(req, session)) {
       res.status(403).json({
         error: "Bezpečnostná kontrola vypršala. Obnovte stránku a skúste znova.",
       });
       return;
     }
-    const admin = requireAdmin(res, session, true);
+    const admin = requireAdmin(db, res, session, true);
     if (!admin) return;
 
     const currentPassword =
@@ -936,8 +1147,13 @@ async function startServer() {
       return;
     }
 
-    admin.passwordHash = hashPassword(newPassword);
-    admin.mustChangePassword = false;
+    const nextHash = hashPassword(newPassword);
+    db.prepare(
+      "UPDATE admin_users SET password_hash = ?, must_change_password = 0 WHERE id = ?",
+    ).run(nextHash, admin.id);
+    db.prepare(
+      "UPDATE admin_sessions SET must_change_password = 0, updated_at = ? WHERE admin_id = ?",
+    ).run(Math.floor(Date.now() / 1000), admin.id);
     session.mustChangePassword = false;
     res.json({ success: true });
   });
@@ -945,7 +1161,7 @@ async function startServer() {
   app.post(
     "/cms-api/admin/upload",
     (req, res, next) => {
-      const { session } = getOrCreateSession(req, res);
+      const { session } = getOrCreateSession(db, req, res);
       if (!requireCsrf(req, session)) {
         res.status(403).json({
           error:
@@ -953,7 +1169,7 @@ async function startServer() {
         });
         return;
       }
-      if (!requireAdmin(res, session)) return;
+      if (!requireAdmin(db, res, session)) return;
       next();
     },
     upload.single("image"),
@@ -972,10 +1188,7 @@ async function startServer() {
         return;
       }
       const filename = `${crypto.randomBytes(16).toString("hex")}.${detected.ext}`;
-      uploadedImages.set(filename, {
-        buffer: req.file.buffer,
-        mimeType: detected.mime,
-      });
+      writeFileSync(path.join(uploadsDir, filename), req.file.buffer);
       res.status(201).json({ url: `/uploads/${filename}` });
     },
   );
@@ -995,14 +1208,21 @@ async function startServer() {
   });
 
   app.get("/uploads/:filename", (req, res, next) => {
-    const file = uploadedImages.get(req.params.filename);
-    if (!file) {
+    const filename = req.params.filename;
+    const match = /^[a-f0-9]+\.(jpg|png|webp)$/.exec(filename);
+    if (!match) {
       next();
       return;
     }
-    res.setHeader("Content-Type", file.mimeType);
+    const filePath = path.join(uploadsDir, filename);
+    if (!existsSync(filePath)) {
+      next();
+      return;
+    }
+    const mimeType = UPLOAD_MIME_BY_EXT[match[1]] || "application/octet-stream";
+    res.setHeader("Content-Type", mimeType);
     res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-    res.send(file.buffer);
+    res.send(readFileSync(filePath));
   });
 
   app.get("/robots.txt", (req, res) => {
@@ -1011,8 +1231,9 @@ async function startServer() {
   });
 
   app.get("/sitemap.xml", (req, res) => {
+    const { updatedAtDate } = readSiteContentData(db);
     res.setHeader("Content-Type", "application/xml; charset=utf-8");
-    res.send(buildSitemapXml(requestOrigin(req), lastUpdatedDate));
+    res.send(buildSitemapXml(requestOrigin(req), updatedAtDate));
   });
 
   const publicDir = path.join(projectRoot, "dist", "public");
@@ -1021,9 +1242,10 @@ async function startServer() {
     app.use(express.static(publicDir, { index: false }));
     app.use((req, res) => {
       const template = readFileSync(indexHtmlPath, "utf-8");
+      const { content } = readSiteContentData(db);
       const html = injectSeoIntoHtml(
         template,
-        siteContent,
+        content,
         requestOrigin(req),
         req.path || "/",
       );
