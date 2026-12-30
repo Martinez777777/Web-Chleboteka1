@@ -60,13 +60,20 @@ function database(): PDO
         $pdo->exec('PRAGMA journal_mode = WAL');
     } elseif ($driver === 'mysql') {
         $host = trim((string) ($config['db_host'] ?? ''));
+        $port = trim((string) ($config['db_port'] ?? ''));
+        if ($port === '' && preg_match('/^(.+):(\d+)$/', $host, $matches) === 1) {
+            $host = trim($matches[1]);
+            $port = $matches[2];
+        }
         $name = trim((string) ($config['db_name'] ?? ''));
         $user = (string) ($config['db_user'] ?? '');
         $password = (string) ($config['db_password'] ?? '');
         if ($host === '' || $name === '' || $user === '') {
             throw new RuntimeException('V config.php doplňte údaje databázy MySQL/MariaDB.');
         }
-        $dsn = sprintf('mysql:host=%s;dbname=%s;charset=utf8mb4', $host, $name);
+        $dsn = $port !== ''
+            ? sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4', $host, $port, $name)
+            : sprintf('mysql:host=%s;dbname=%s;charset=utf8mb4', $host, $name);
         $pdo = new PDO($dsn, $user, $password);
     } else {
         throw new RuntimeException('Nepodporovaný typ databázy.');
@@ -191,7 +198,7 @@ function jsonResponse(array $payload, int $status = 200): never
 function requestJson(): array
 {
     $length = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
-    if ($length > 1_000_000) {
+    if ($length > 2_000_000) {
         jsonResponse(['error' => 'Odoslaný obsah je príliš veľký.'], 413);
     }
 
@@ -217,7 +224,9 @@ function ensureSession(): void
         return;
     }
 
-    $https = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== '' && $_SERVER['HTTPS'] !== 'off';
+    $forwardedProto = strtolower(trim(explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))[0]));
+    $https = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== '' && $_SERVER['HTTPS'] !== 'off')
+        || $forwardedProto === 'https';
     session_name('chleboteka_admin');
     session_set_cookie_params([
         'lifetime' => 0,
@@ -287,7 +296,9 @@ function mergeSiteContentDefaults(array $content): array
         return $current;
     };
 
-    $content = $merge($content, defaultSiteContent());
+    $defaults = defaultSiteContent();
+    $wasSeededV2 = ($content['offeringsSeededV2'] ?? false) === true;
+    $content = $merge($content, $defaults);
     if (is_array($content['notices'] ?? null)) {
         foreach ($content['notices'] as &$notice) {
             if (is_array($notice)) {
@@ -295,6 +306,50 @@ function mergeSiteContentDefaults(array $content): array
             }
         }
         unset($notice);
+    }
+
+    if (!$wasSeededV2 && is_array($content['offerings'] ?? null)) {
+        $defaultById = [];
+        foreach ($defaults['offerings'] as $def) {
+            $defaultById[$def['id']] = $def;
+        }
+        $seenIds = [];
+        foreach ($content['offerings'] as &$item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $id = (string) ($item['id'] ?? '');
+            if ($id !== '') {
+                $seenIds[$id] = true;
+            }
+            if (($item['imageUrl'] ?? '') === '' && isset($defaultById[$id])) {
+                $item['imageUrl'] = $defaultById[$id]['imageUrl'];
+            }
+        }
+        unset($item);
+        foreach (['bakery', 'wine', 'lunch', 'evening'] as $category) {
+            $count = 0;
+            foreach ($content['offerings'] as $existing) {
+                if (is_array($existing) && ($existing['category'] ?? '') === $category) {
+                    $count++;
+                }
+            }
+            if ($count >= 2) {
+                continue;
+            }
+            foreach ($defaults['offerings'] as $def) {
+                if ($def['category'] !== $category || isset($seenIds[$def['id']])) {
+                    continue;
+                }
+                $content['offerings'][] = $def;
+                $seenIds[$def['id']] = true;
+                $count++;
+                if ($count >= 2) {
+                    break;
+                }
+            }
+        }
+        $content['offeringsSeededV2'] = true;
     }
 
     return $content;

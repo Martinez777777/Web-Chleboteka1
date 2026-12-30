@@ -83,6 +83,14 @@ function normalizeTranslations(mixed $input, array $defaults, array $content): a
         'aboutText' => 3000,
         'seoTitle' => 180,
         'seoDescription' => 320,
+        'cookieBannerText' => 600,
+        'cookieAcceptLabel' => 60,
+        'cookieDeclineLabel' => 60,
+        'privacyLinkLabel' => 120,
+        'privacyTitle' => 180,
+        'privacyBody' => 3000,
+        'holidayHoursTitle' => 180,
+        'holidayHoursText' => 3000,
     ];
     $translations = [];
     foreach (['en', 'de', 'uk'] as $locale) {
@@ -136,8 +144,21 @@ function normalizeTranslations(mixed $input, array $defaults, array $content): a
                 translationMap($localeDefaults['gallery'] ?? []),
                 ['caption' => 240],
             ),
+            'jobs' => normalizeTranslationItems(
+                $localeInput['jobs'] ?? [],
+                $content['jobs'],
+                translationMap($localeDefaults['jobs'] ?? []),
+                [
+                    'title' => 160,
+                    'employmentType' => 80,
+                    'location' => 140,
+                    'salary' => 100,
+                    'description' => 2500,
+                    'requirements' => 2500,
+                ],
+            ),
         ];
-        foreach (['notices', 'popups', 'offerings', 'menuItems', 'gallery'] as $collection) {
+        foreach (['notices', 'popups', 'offerings', 'menuItems', 'gallery', 'jobs'] as $collection) {
             $translations[$locale][$collection] = (object) $translations[$locale][$collection];
         }
     }
@@ -184,17 +205,22 @@ function normalizeSiteContent(array $input): array
             'text' => textValue($item['text'] ?? '', 240),
             'active' => filter_var($item['active'] ?? false, FILTER_VALIDATE_BOOLEAN),
         ]),
-        'popups' => cleanItems($input['popups'] ?? [], 12, static fn (array $item): array => [
-            'id' => itemId($item['id'] ?? ''),
-            'title' => textValue($item['title'] ?? '', 180),
-            'body' => textValue($item['body'] ?? '', 1200),
-            'imageUrl' => safeUrl($item['imageUrl'] ?? ''),
-            'buttonLabel' => textValue($item['buttonLabel'] ?? '', 80),
-            'buttonUrl' => safeUrl($item['buttonUrl'] ?? ''),
-            'active' => filter_var($item['active'] ?? false, FILTER_VALIDATE_BOOLEAN),
-            'showOnEveryPage' => true,
-            'durationSeconds' => 15,
-        ]),
+        'popups' => cleanItems($input['popups'] ?? [], 12, static function (array $item): array {
+            $rawDuration = is_numeric($item['durationSeconds'] ?? null)
+                ? (int) round((float) $item['durationSeconds'])
+                : 15;
+            return [
+                'id' => itemId($item['id'] ?? ''),
+                'title' => textValue($item['title'] ?? '', 180),
+                'body' => textValue($item['body'] ?? '', 1200),
+                'imageUrl' => safeUrl($item['imageUrl'] ?? ''),
+                'buttonLabel' => textValue($item['buttonLabel'] ?? '', 80),
+                'buttonUrl' => safeUrl($item['buttonUrl'] ?? ''),
+                'active' => filter_var($item['active'] ?? false, FILTER_VALIDATE_BOOLEAN),
+                'showOnEveryPage' => true,
+                'durationSeconds' => max(1, min(300, $rawDuration)),
+            ];
+        }),
         'offerings' => cleanItems($input['offerings'] ?? [], 40, static fn (array $item): array => [
             'id' => itemId($item['id'] ?? ''),
             'title' => textValue($item['title'] ?? '', 160),
@@ -219,6 +245,17 @@ function normalizeSiteContent(array $input): array
             'caption' => textValue($item['caption'] ?? '', 240),
             'active' => filter_var($item['active'] ?? false, FILTER_VALIDATE_BOOLEAN),
         ]),
+        'jobs' => cleanItems($input['jobs'] ?? [], 40, static fn (array $item): array => [
+            'id' => itemId($item['id'] ?? ''),
+            'title' => textValue($item['title'] ?? '', 160),
+            'employmentType' => textValue($item['employmentType'] ?? '', 80),
+            'location' => textValue($item['location'] ?? '', 140),
+            'salary' => textValue($item['salary'] ?? '', 100),
+            'description' => textValue($item['description'] ?? '', 2500),
+            'requirements' => textValue($item['requirements'] ?? '', 2500),
+            'contactEmail' => textValue($item['contactEmail'] ?? '', 180),
+            'active' => filter_var($item['active'] ?? false, FILTER_VALIDATE_BOOLEAN),
+        ]),
         'contact' => [
             'address' => textValue($contactInput['address'] ?? '', 240),
             'phone' => textValue($contactInput['phone'] ?? '', 60),
@@ -226,13 +263,89 @@ function normalizeSiteContent(array $input): array
             'latitude' => $latitude,
             'longitude' => $longitude,
             'mapZoom' => max(3, min(19, (int) ($contactInput['mapZoom'] ?? 15))),
+            'mapUrl' => safeUrl($contactInput['mapUrl'] ?? ''),
         ],
         'openingHours' => $openingHours,
         'seoTitle' => textValue($input['seoTitle'] ?? $defaults['seoTitle'], 180),
         'seoDescription' => textValue($input['seoDescription'] ?? $defaults['seoDescription'], 320),
         'instagramUrl' => safeUrl($input['instagramUrl'] ?? ''),
         'facebookUrl' => safeUrl($input['facebookUrl'] ?? ''),
+        'cookieNotice' => (static function () use ($input, $defaults): array {
+            $cookieInput = is_array($input['cookieNotice'] ?? null) ? $input['cookieNotice'] : [];
+            $def = $defaults['cookieNotice'];
+            return [
+                'enabled' => array_key_exists('enabled', $cookieInput)
+                    ? filter_var($cookieInput['enabled'], FILTER_VALIDATE_BOOLEAN)
+                    : (bool) $def['enabled'],
+                'bannerText' => textValue($cookieInput['bannerText'] ?? $def['bannerText'], 600),
+                'acceptLabel' => textValue($cookieInput['acceptLabel'] ?? $def['acceptLabel'], 60),
+                'declineLabel' => textValue($cookieInput['declineLabel'] ?? $def['declineLabel'], 60),
+                'privacyLinkLabel' => textValue($cookieInput['privacyLinkLabel'] ?? $def['privacyLinkLabel'], 120),
+                'privacyTitle' => textValue($cookieInput['privacyTitle'] ?? $def['privacyTitle'], 180),
+                'privacyBody' => textValue($cookieInput['privacyBody'] ?? $def['privacyBody'], 3000),
+            ];
+        })(),
+        'holidayHours' => (static function () use ($input, $defaults): array {
+            $holidayInput = is_array($input['holidayHours'] ?? null) ? $input['holidayHours'] : [];
+            $def = $defaults['holidayHours'];
+            return [
+                'title' => textValue($holidayInput['title'] ?? $def['title'], 180),
+                'text' => textValue($holidayInput['text'] ?? $def['text'], 3000),
+                'imageUrl' => safeUrl($holidayInput['imageUrl'] ?? $def['imageUrl']),
+            ];
+        })(),
+        'uiTexts' => (static function () use ($input): object {
+            $providedUi = is_array($input['uiTexts'] ?? null) ? $input['uiTexts'] : [];
+            $uiTexts = [];
+            foreach ($providedUi as $key => $value) {
+                if (is_string($key) && preg_match('/^[a-zA-Z0-9_.-]{1,120}$/', $key) === 1) {
+                    $cleaned = textValue($value, 2000);
+                    if ($cleaned !== '') {
+                        $uiTexts[$key] = $cleaned;
+                    }
+                }
+            }
+            return (object) $uiTexts;
+        })(),
+        'offeringsSeededV2' => true,
     ];
+
+    if (($input['offeringsSeededV2'] ?? false) !== true) {
+        $defaultById = [];
+        foreach ($defaults['offerings'] as $def) {
+            $defaultById[$def['id']] = $def;
+        }
+        $seenIds = [];
+        foreach ($content['offerings'] as &$item) {
+            $seenIds[$item['id']] = true;
+            if (($item['imageUrl'] ?? '') === '' && isset($defaultById[$item['id']])) {
+                $item['imageUrl'] = $defaultById[$item['id']]['imageUrl'];
+            }
+        }
+        unset($item);
+        foreach (['bakery', 'wine', 'lunch', 'evening'] as $category) {
+            $count = 0;
+            foreach ($content['offerings'] as $existing) {
+                if (($existing['category'] ?? '') === $category) {
+                    $count++;
+                }
+            }
+            if ($count >= 2) {
+                continue;
+            }
+            foreach ($defaults['offerings'] as $def) {
+                if ($def['category'] !== $category || isset($seenIds[$def['id']])) {
+                    continue;
+                }
+                $content['offerings'][] = $def;
+                $seenIds[$def['id']] = true;
+                $count++;
+                if ($count >= 2) {
+                    break;
+                }
+            }
+        }
+    }
 
     $enabledInput = is_array($input['enabledLanguages'] ?? null)
         ? $input['enabledLanguages']
@@ -364,14 +477,60 @@ function uploadsDirectory(): string
     return $root . '/uploads';
 }
 
-function handleImageUpload(): array
+function extractUploadFilename(mixed $value): ?string
+{
+    if (!is_string($value)) {
+        return null;
+    }
+    if (preg_match('/^\/uploads\/([a-f0-9]+\.(?:jpg|jpeg|png|webp))$/', trim($value), $matches) === 1) {
+        return $matches[1];
+    }
+    return null;
+}
+
+function collectReferencedUploads(mixed $value, array &$collected = []): array
+{
+    if (is_string($value)) {
+        $filename = extractUploadFilename($value);
+        if ($filename !== null) {
+            $collected[$filename] = true;
+        }
+        return $collected;
+    }
+    if (is_array($value)) {
+        foreach ($value as $item) {
+            collectReferencedUploads($item, $collected);
+        }
+    }
+    return $collected;
+}
+
+function deleteUploadFile(string $filename): void
+{
+    if (preg_match('/^[a-f0-9]+\.(?:jpg|jpeg|png|webp)$/', $filename) !== 1) {
+        return;
+    }
+    $path = uploadsDirectory() . '/' . $filename;
+    if (is_file($path)) {
+        @unlink($path);
+    }
+}
+
+function handleImageUpload(PDO $pdo): array
 {
     $file = $_FILES['image'] ?? null;
-    if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+    if (!is_array($file)) {
         jsonResponse(['error' => 'Vyberte obrázok, ktorý chcete nahrať.'], 422);
     }
-    if ((int) ($file['size'] ?? 0) > 5 * 1024 * 1024) {
-        jsonResponse(['error' => 'Obrázok môže mať najviac 5 MB.'], 413);
+    $uploadError = (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE);
+    if (in_array($uploadError, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
+        jsonResponse(['error' => 'Obrázok je príliš veľký pre nastavenie hostingu. Skúste menší obrázok.'], 413);
+    }
+    if ($uploadError !== UPLOAD_ERR_OK) {
+        jsonResponse(['error' => 'Vyberte obrázok, ktorý chcete nahrať.'], 422);
+    }
+    if ((int) ($file['size'] ?? 0) > 10 * 1024 * 1024) {
+        jsonResponse(['error' => 'Obrázok môže mať najviac 10 MB.'], 413);
     }
 
     $tmp = (string) ($file['tmp_name'] ?? '');
@@ -400,6 +559,14 @@ function handleImageUpload(): array
     $denyFile = $directory . '/.htaccess';
     if (!is_file($denyFile)) {
         file_put_contents($denyFile, "Options -ExecCGI\n<FilesMatch \"\\.(php|phtml|phar)$\">\n  Require all denied\n</FilesMatch>\n");
+    }
+
+    $previousFilename = extractUploadFilename($_POST['previousUrl'] ?? null);
+    if ($previousFilename !== null && $previousFilename !== $filename) {
+        $savedUploads = collectReferencedUploads(readSiteContent($pdo));
+        if (!isset($savedUploads[$previousFilename])) {
+            deleteUploadFile($previousFilename);
+        }
     }
 
     return ['url' => '/uploads/' . $filename];
@@ -461,11 +628,19 @@ try {
         jsonResponse(readSiteContent($pdo));
     }
 
-    if ($method === 'PUT' && $route === '/admin/site') {
+    if (in_array($method, ['PUT', 'POST'], true) && $route === '/admin/site') {
         requireCsrf();
         requireAdmin();
+        $previousContent = readSiteContent($pdo);
         $content = normalizeSiteContent(requestJson());
         saveSiteContent($pdo, $content);
+        $previousUploads = collectReferencedUploads($previousContent);
+        $nextUploads = collectReferencedUploads($content);
+        foreach (array_keys($previousUploads) as $filename) {
+            if (!isset($nextUploads[$filename])) {
+                deleteUploadFile((string) $filename);
+            }
+        }
         jsonResponse($content);
     }
 
@@ -497,7 +672,7 @@ try {
     if ($method === 'POST' && $route === '/admin/upload') {
         requireCsrf();
         requireAdmin();
-        jsonResponse(handleImageUpload(), 201);
+        jsonResponse(handleImageUpload($pdo), 201);
     }
 
     jsonResponse(['error' => 'Požadovaná adresa sa nenašla.'], 404);

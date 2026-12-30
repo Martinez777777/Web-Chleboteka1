@@ -213,6 +213,7 @@ export function buildSitemapXml(
     { path: "/ponuka", changefreq: "daily", priority: "0.9" },
     { path: "/galeria", changefreq: "weekly", priority: "0.8" },
     { path: "/kontakt", changefreq: "monthly", priority: "0.8" },
+    { path: "/pracovne-ponuky", changefreq: "weekly", priority: "0.6" },
   ];
 
   const urls = routes

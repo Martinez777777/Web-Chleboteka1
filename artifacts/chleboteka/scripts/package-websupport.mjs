@@ -11,46 +11,87 @@ import { fileURLToPath } from "node:url";
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const projectDir = path.resolve(scriptsDir, "..");
 const publicDir = path.join(projectDir, "dist", "public");
+const stagingDir = path.join(projectDir, "dist", "websupport");
 const generatedDir = path.resolve(projectDir, "..", "..", "generated-artifacts");
 
 if (!existsSync(path.join(publicDir, "index.html"))) {
-  throw new Error("Najprv vytvorte frontendový build.");
+  throw new Error("Najprv vytvorte frontendový build (npm run build).");
 }
 
-let packageDir = publicDir;
+rmSync(stagingDir, { recursive: true, force: true });
+mkdirSync(stagingDir, { recursive: true });
+mkdirSync(generatedDir, { recursive: true });
+
 const previewBasePath = (process.env.BASE_PATH ?? "/").replace(/\/+$/, "") || "/";
 if (previewBasePath !== "/") {
-  packageDir = path.join(projectDir, "dist", "websupport");
-  rmSync(packageDir, { recursive: true, force: true });
   execFileSync(
-    "pnpm",
-    ["exec", "vite", "build", "--config", "vite.config.ts", "--outDir", packageDir, "--emptyOutDir"],
+    "npx",
+    ["vite", "build", "--config", "vite.config.ts", "--outDir", stagingDir, "--emptyOutDir"],
     {
       cwd: projectDir,
       env: { ...process.env, BASE_PATH: "/", NODE_ENV: "production" },
     },
   );
+} else {
+  cpSync(publicDir, stagingDir, {
+    recursive: true,
+    filter: (source) => !source.endsWith(".zip"),
+  });
 }
 
-mkdirSync(packageDir, { recursive: true });
-mkdirSync(generatedDir, { recursive: true });
-
-cpSync(path.join(projectDir, "server"), path.join(packageDir, "server"), {
+const serverDir = path.join(projectDir, "server");
+cpSync(serverDir, path.join(stagingDir, "server"), {
   recursive: true,
-  filter: (source) =>
-    !path.relative(path.join(projectDir, "server"), source).split(path.sep).includes("data"),
+  filter: (source) => {
+    const rel = path.relative(serverDir, source);
+    if (!rel) return true;
+    const parts = rel.split(path.sep);
+    if (parts.includes("data")) return false;
+    if (rel === "index.ts" || rel === "node-sqlite.d.ts") return false;
+    return true;
+  },
 });
-cpSync(path.join(projectDir, "config.example.php"), path.join(packageDir, "config.example.php"));
-cpSync(path.join(projectDir, "README-SK.md"), path.join(packageDir, "README-SK.md"));
-cpSync(path.join(projectDir, "server", "schema.mysql.sql"), path.join(packageDir, "schema.mysql.sql"));
-cpSync(path.join(projectDir, "websupport", ".htaccess"), path.join(packageDir, ".htaccess"));
+
+cpSync(path.join(projectDir, "config.example.php"), path.join(stagingDir, "config.example.php"));
+cpSync(path.join(projectDir, "README-SK.md"), path.join(stagingDir, "README-SK.md"));
+cpSync(path.join(projectDir, "server", "schema.mysql.sql"), path.join(stagingDir, "schema.mysql.sql"));
+cpSync(path.join(projectDir, "websupport", ".htaccess"), path.join(stagingDir, ".htaccess"));
 cpSync(
   path.join(projectDir, "websupport", "uploads", ".htaccess"),
-  path.join(packageDir, "uploads", ".htaccess"),
+  path.join(stagingDir, "uploads", ".htaccess"),
 );
 
 const archivePath = path.join(generatedDir, "chleboteka-websupport.zip");
 rmSync(archivePath, { force: true });
-execFileSync("zip", ["-qr", archivePath, "."], { cwd: packageDir });
-cpSync(archivePath, path.join(packageDir, "chleboteka-websupport.zip"));
+
+let hasZipCli = false;
+try {
+  execFileSync("zip", ["-v"], { stdio: "ignore" });
+  hasZipCli = true;
+} catch {
+  hasZipCli = false;
+}
+
+if (hasZipCli) {
+  execFileSync("zip", ["-qr", archivePath, "."], { cwd: stagingDir });
+} else {
+  const pyScript = [
+    "import os, sys, zipfile",
+    "src, dst = sys.argv[1], sys.argv[2]",
+    "with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as zf:",
+    "    for root, dirs, files in os.walk(src):",
+    "        dirs.sort()",
+    "        for d in dirs:",
+    "            full = os.path.join(root, d)",
+    "            rel = os.path.relpath(full, src).replace(os.sep, '/') + '/'",
+    "            zf.write(full, rel)",
+    "        for f in sorted(files):",
+    "            full = os.path.join(root, f)",
+    "            rel = os.path.relpath(full, src).replace(os.sep, '/')",
+    "            zf.write(full, rel)",
+  ].join("\n");
+  execFileSync("python3", ["-c", pyScript, stagingDir, archivePath]);
+}
+
+rmSync(stagingDir, { recursive: true, force: true });
 process.stdout.write(`Websupport ZIP created: ${archivePath}\n`);

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -29,6 +29,8 @@ const SECTION_KEYS = [
   "lunch",
   "evening",
   "gallery",
+  "holidayHours",
+  "careers",
   "contact",
 ] as const;
 
@@ -87,6 +89,17 @@ function defaultSiteContent(): SiteContent {
           seoTitle: "Chlebotéka — bread, wine and good moments",
           seoDescription:
             "Fresh pastries, warm lunches, wine and relaxed evenings at Chlebotéka.",
+          cookieBannerText:
+            "We do not use or collect any cookies on our website.",
+          cookieAcceptLabel: "I agree",
+          cookieDeclineLabel: "I disagree",
+          privacyLinkLabel: "Cookies / Privacy Policy",
+          privacyTitle: "Cookies & Personal Data Processing",
+          privacyBody:
+            "We do not use any cookies on our website and we do not collect or process any personal data from visitors.",
+          holidayHoursTitle: "Holidays – Opening hours",
+          holidayHoursText:
+            "Current opening hours during the upcoming holidays.",
         },
         ui: {},
         notices: {},
@@ -95,20 +108,47 @@ function defaultSiteContent(): SiteContent {
           "chlieb-pecivo": {
             title: "Bread and pastries",
             description:
-              "Fragrant bread, fresh pastries and sweet treats from our bakery.",
+              "Fragrant bread, fresh pastries and crusty loaves straight from the oven.",
           },
-          "obedove-menu": {
-            title: "Hot lunch menu",
-            description: "Something delicious from our kitchen every day.",
+          "sladke-pecivo": {
+            title: "Sweet pastries and cakes",
+            description:
+              "Buttery croissants, cinnamon rolls and homemade cakes with your coffee.",
           },
           vinoteka: {
             title: "Wine and delicacies",
             description:
-              "Selected wines, cheese and ham for a leisurely evening.",
+              "Selected wines, honest vintages and an unhurried glass.",
+          },
+          "syrove-dosky": {
+            title: "Cheese and prosciutto boards",
+            description:
+              "Aged cheeses, prosciutto, olives and fresh bread made for sharing.",
+          },
+          "obedove-menu": {
+            title: "Hot lunch menu",
+            description:
+              "Fresh daily soup and honest cooking from our kitchen every day.",
+          },
+          "hlavne-jedla": {
+            title: "Homemade main courses",
+            description:
+              "Seasonal ingredients, slow-cooked roasts and comforting homemade sides.",
+          },
+          "vecerne-posedenie": {
+            title: "Candlelit evenings with wine",
+            description:
+              "Relaxed evenings with candlelight, good wine and unhurried conversation.",
+          },
+          "spolocne-tanieriky": {
+            title: "Shared plates for the table",
+            description:
+              "Bruschetta, marinated olives, cheeses and crusty bread for nights together.",
           },
         },
         menuItems: {},
         gallery: {},
+        jobs: {},
       },
       de: {
         fields: {
@@ -123,6 +163,17 @@ function defaultSiteContent(): SiteContent {
           seoTitle: "Chlebotéka — Brot, Wein und schöne Momente",
           seoDescription:
             "Frisches Gebäck, warme Mittagessen, Wein und entspannte Abende in der Chlebotéka.",
+          cookieBannerText:
+            "Auf unserer Website verwenden und erfassen wir keine Cookies.",
+          cookieAcceptLabel: "Ich stimme zu",
+          cookieDeclineLabel: "Ich stimme nicht zu",
+          privacyLinkLabel: "Cookies / Datenschutz",
+          privacyTitle: "Cookies & Verarbeitung personenbezogener Daten",
+          privacyBody:
+            "Auf unserer Website verwenden wir keine Cookies und erheben oder verarbeiten keinerlei personenbezogene Daten der Besucher.",
+          holidayHoursTitle: "Feiertage – Öffnungszeiten",
+          holidayHoursText:
+            "Aktuelle Öffnungszeiten während der bevorstehenden Feiertage.",
         },
         ui: {},
         notices: {},
@@ -131,20 +182,47 @@ function defaultSiteContent(): SiteContent {
           "chlieb-pecivo": {
             title: "Brot und Gebäck",
             description:
-              "Duftendes Brot, frisches Gebäck und süße Köstlichkeiten aus unserer Bäckerei.",
+              "Duftendes Brot, frisches Gebäck und knusprige Laibe direkt aus dem Ofen.",
           },
-          "obedove-menu": {
-            title: "Warmes Mittagsmenü",
-            description: "Jeden Tag etwas Gutes aus unserer Küche.",
+          "sladke-pecivo": {
+            title: "Süßes Gebäck und Kuchen",
+            description:
+              "Buttrige Croissants, Zimtschnecken und hausgemachte Kuchen zum Kaffee.",
           },
           vinoteka: {
             title: "Wein und Delikatessen",
             description:
-              "Ausgewählte Weine, Käse und Schinken für einen langen Abend.",
+              "Ausgewählte Weine, ehrliche Jahrgänge und ein Glas ohne Eile.",
+          },
+          "syrove-dosky": {
+            title: "Käse- und Schinkenplatten",
+            description:
+              "Gereifte Käsesorten, Prosciutto, Oliven und frisches Brot zum Teilen.",
+          },
+          "obedove-menu": {
+            title: "Warmes Mittagsmenü",
+            description:
+              "Jeden Tag eine frische Suppe und etwas Gutes aus unserer Küche.",
+          },
+          "hlavne-jedla": {
+            title: "Hausgemachte Hauptgerichte",
+            description:
+              "Saisonale Zutaten, langsam geschmorte Gerichte und feine Beilagen.",
+          },
+          "vecerne-posedenie": {
+            title: "Abende bei Kerzenschein und Wein",
+            description:
+              "Entspannte Abende mit Kerzenlicht, gutem Wein und langen Gesprächen.",
+          },
+          "spolocne-tanieriky": {
+            title: "Teller zum Teilen",
+            description:
+              "Bruschetta, Oliven, Käse und knuspriges Brot für gemeinsame Abende.",
           },
         },
         menuItems: {},
         gallery: {},
+        jobs: {},
       },
       uk: {
         fields: {
@@ -159,6 +237,17 @@ function defaultSiteContent(): SiteContent {
           seoTitle: "Chlebotéka — хліб, вино та гарні миті",
           seoDescription:
             "Свіжа випічка, гарячі обіди, вино та затишні вечори у Chlebotéka.",
+          cookieBannerText:
+            "На нашому сайті ми не використовуємо і не збираємо жодних файлів cookie.",
+          cookieAcceptLabel: "Погоджуюся",
+          cookieDeclineLabel: "Не погоджуюся",
+          privacyLinkLabel: "Cookies / Персональні дані",
+          privacyTitle: "Cookies та обробка персональних даних",
+          privacyBody:
+            "На нашому сайті ми не використовуємо жодних файлів cookie, а також не збираємо й не обробляємо жодних персональних даних відвідувачів.",
+          holidayHoursTitle: "Свята – Графік роботи",
+          holidayHoursText:
+            "Актуальний графік роботи під час найближчих свят.",
         },
         ui: {},
         notices: {},
@@ -167,20 +256,47 @@ function defaultSiteContent(): SiteContent {
           "chlieb-pecivo": {
             title: "Хліб і випічка",
             description:
-              "Ароматний хліб, свіжа випічка та солодощі з нашої пекарні.",
+              "Ароматний хліб, свіжа випічка та хрусткі буханці просто з печі.",
           },
-          "obedove-menu": {
-            title: "Гаряче обіднє меню",
-            description: "Щодня — щось смачне з нашої кухні.",
+          "sladke-pecivo": {
+            title: "Солодка випічка та тістечка",
+            description:
+              "Масляні круасани, булочки з корицею та домашні пироги до кави.",
           },
           vinoteka: {
             title: "Вино та делікатеси",
             description:
-              "Вишукані вина, сири та шинка для затишного вечора.",
+              "Вишукані вина, добрі врожаї та келих без поспіху.",
+          },
+          "syrove-dosky": {
+            title: "Сирні та прошуто дошки",
+            description:
+              "Витримані сири, прошуто, оливки та свіжий хліб для спільного столу.",
+          },
+          "obedove-menu": {
+            title: "Гаряче обіднє меню",
+            description:
+              "Щодня свіжий суп і домашні страви з нашої кухні.",
+          },
+          "hlavne-jedla": {
+            title: "Домашні основні страви",
+            description:
+              "Сезонні продукти, томлене м’ясо та домашні гарніри.",
+          },
+          "vecerne-posedenie": {
+            title: "Вечори при свічках із вином",
+            description:
+              "Затишні вечори при свічках, із добрим вином і щирими розмовами.",
+          },
+          "spolocne-tanieriky": {
+            title: "Закуски для компанії",
+            description:
+              "Брускети, оливки, сири та хрусткий хліб для теплих вечорів разом.",
           },
         },
         menuItems: {},
         gallery: {},
+        jobs: {},
       },
     },
     sections: {
@@ -191,6 +307,8 @@ function defaultSiteContent(): SiteContent {
       lunch: true,
       evening: true,
       gallery: true,
+      holidayHours: true,
+      careers: true,
       contact: true,
     },
     notices: [],
@@ -200,31 +318,78 @@ function defaultSiteContent(): SiteContent {
         id: "chlieb-pecivo",
         title: "Chlieb a pečivo",
         description:
-          "Voňavý chlieb, čerstvé pečivo a sladké dobroty z pekárne.",
-        imageUrl: "",
+          "Voňavý chlieb, čerstvé pečivo a chrumkavé bochníky z pece.",
+        imageUrl: "/images/offer-bakery-bread.jpg",
         category: "bakery",
         active: true,
       },
       {
-        id: "obedove-menu",
-        title: "Teplé obedové menu",
-        description: "Každý deň niečo dobré z našej kuchyne.",
-        imageUrl: "",
-        category: "lunch",
+        id: "sladke-pecivo",
+        title: "Sladké pečivo a koláče",
+        description:
+          "Maslové croissanty, škoricové slimáky a domáce koláče ku káve.",
+        imageUrl: "/images/offer-bakery-pastry.jpg",
+        category: "bakery",
         active: true,
       },
       {
         id: "vinoteka",
         title: "Víno a delikatesy",
         description:
-          "Vyberané vína, syry a šunka na dlhšie večerné posedenie.",
-        imageUrl: "",
+          "Vyberané vína, poctivé ročníky a pohár, ktorý sa neponáhľa.",
+        imageUrl: "/images/offer-wine-glasses.jpg",
         category: "wine",
+        active: true,
+      },
+      {
+        id: "syrove-dosky",
+        title: "Syry a prosciuttové dosky",
+        description:
+          "Vyzreté syry, prosciutto, olivy a čerstvý chlieb na spoločné ochutnávanie.",
+        imageUrl: "/images/offer-wine-cheese.jpg",
+        category: "wine",
+        active: true,
+      },
+      {
+        id: "obedove-menu",
+        title: "Teplé obedové menu",
+        description:
+          "Každý deň čerstvá polievka a poctivé jedlo z našej kuchyne.",
+        imageUrl: "/images/offer-lunch-soup.jpg",
+        category: "lunch",
+        active: true,
+      },
+      {
+        id: "hlavne-jedla",
+        title: "Domáce hlavné jedlá",
+        description:
+          "Sezónne suroviny, pomaly pripravované mäso a domáce prílohy.",
+        imageUrl: "/images/offer-lunch-main.jpg",
+        category: "lunch",
+        active: true,
+      },
+      {
+        id: "vecerne-posedenie",
+        title: "Večerné posedenie pri víne",
+        description:
+          "Pokojný večer pri sviečkach, dobrom víne a príjemnej atmosfére.",
+        imageUrl: "/images/offer-evening-wine.jpg",
+        category: "evening",
+        active: true,
+      },
+      {
+        id: "spolocne-tanieriky",
+        title: "Tanieriky pre spoločnosť",
+        description:
+          "Bruschetty, olivy, syry a chrumkavé pečivo k spoločným večerom.",
+        imageUrl: "/images/offer-evening-table.jpg",
+        category: "evening",
         active: true,
       },
     ],
     menuItems: [],
     gallery: [],
+    jobs: [],
     contact: {
       address: "",
       phone: "",
@@ -232,6 +397,7 @@ function defaultSiteContent(): SiteContent {
       latitude: null,
       longitude: null,
       mapZoom: 15,
+      mapUrl: "",
     },
     openingHours: {
       Pondelok: "",
@@ -247,6 +413,23 @@ function defaultSiteContent(): SiteContent {
       "Čerstvé pečivo, teplé obedy, víno a večerné posedenie v Chlebotéke.",
     instagramUrl: "",
     facebookUrl: "",
+    cookieNotice: {
+      enabled: true,
+      bannerText:
+        "Na našej stránke nepoužívame ani nezbierame žiadne súbory cookies.",
+      acceptLabel: "Súhlasím",
+      declineLabel: "Nesúhlasím",
+      privacyLinkLabel: "Cookies/Spracovanie osobných údajov",
+      privacyTitle: "Cookies / Spracovanie osobných údajov",
+      privacyBody:
+        "Na našej stránke nepoužívame žiadne súbory cookies a nezbierame ani nespracúvame žiadne osobné údaje.",
+    },
+    holidayHours: {
+      title: "Sviatky – Otváracie hodiny",
+      text: "Aktuálne otváracie hodiny počas nadchádzajúcich sviatkov.",
+      imageUrl: "",
+    },
+    uiTexts: {},
   };
 }
 
@@ -258,6 +441,7 @@ function publicSiteContent(content: SiteContent): SiteContent {
     offerings: content.offerings.filter((item) => item.active),
     menuItems: content.menuItems.filter((item) => item.active),
     gallery: content.gallery.filter((item) => item.active),
+    jobs: content.jobs.filter((item) => item.active),
   };
 }
 
@@ -330,6 +514,14 @@ function normalizeTranslations(
     aboutText: 3000,
     seoTitle: 180,
     seoDescription: 320,
+    cookieBannerText: 600,
+    cookieAcceptLabel: 60,
+    cookieDeclineLabel: 60,
+    privacyLinkLabel: 120,
+    privacyTitle: 180,
+    privacyBody: 3000,
+    holidayHoursTitle: 180,
+    holidayHoursText: 3000,
   };
 
   const result = {} as Record<EditableLanguage, LanguageTranslation>;
@@ -385,6 +577,19 @@ function normalizeTranslations(
         content.gallery,
         localeDefaults.gallery,
         { caption: 240 },
+      ),
+      jobs: normalizeTranslationItems(
+        localeInput.jobs,
+        content.jobs,
+        localeDefaults.jobs,
+        {
+          title: 160,
+          employmentType: 80,
+          location: 140,
+          salary: 100,
+          description: 2500,
+          requirements: 2500,
+        },
       ),
     };
   }
@@ -442,6 +647,10 @@ function normalizeSiteContent(rawInput: unknown): SiteContent {
     .filter((item) => item && typeof item === "object")
     .map((item) => {
       const rec = item as Record<string, unknown>;
+      const parsedDuration = Math.round(Number(rec.durationSeconds ?? 15));
+      const durationSeconds = Number.isFinite(parsedDuration)
+        ? Math.max(1, Math.min(300, parsedDuration))
+        : 15;
       return {
         id: itemId(rec.id),
         title: textValue(rec.title, 180),
@@ -451,7 +660,7 @@ function normalizeSiteContent(rawInput: unknown): SiteContent {
         buttonUrl: safeUrl(rec.buttonUrl),
         active: Boolean(rec.active),
         showOnEveryPage: true,
-        durationSeconds: 15,
+        durationSeconds,
       };
     });
 
@@ -508,6 +717,24 @@ function normalizeSiteContent(rawInput: unknown): SiteContent {
       };
     });
 
+  const rawJobs = Array.isArray(input.jobs) ? input.jobs.slice(0, 40) : [];
+  const jobs = rawJobs
+    .filter((item) => item && typeof item === "object")
+    .map((item) => {
+      const rec = item as Record<string, unknown>;
+      return {
+        id: itemId(rec.id),
+        title: textValue(rec.title, 160),
+        employmentType: textValue(rec.employmentType, 80),
+        location: textValue(rec.location, 140),
+        salary: textValue(rec.salary, 100),
+        description: textValue(rec.description, 2500),
+        requirements: textValue(rec.requirements, 2500),
+        contactEmail: textValue(rec.contactEmail, 180),
+        active: Boolean(rec.active),
+      };
+    });
+
   const enabledInput = Array.isArray(input.enabledLanguages)
     ? input.enabledLanguages
     : defaults.enabledLanguages;
@@ -541,6 +768,7 @@ function normalizeSiteContent(rawInput: unknown): SiteContent {
     offerings,
     menuItems,
     gallery,
+    jobs,
     contact: {
       address: textValue(contactInput.address ?? "", 240),
       phone: textValue(contactInput.phone ?? "", 60),
@@ -551,6 +779,7 @@ function normalizeSiteContent(rawInput: unknown): SiteContent {
         3,
         Math.min(19, Math.round(Number(contactInput.mapZoom ?? 15) || 15)),
       ),
+      mapUrl: safeUrl(contactInput.mapUrl ?? ""),
     },
     openingHours,
     seoTitle: textValue(input.seoTitle ?? defaults.seoTitle, 180),
@@ -560,7 +789,78 @@ function normalizeSiteContent(rawInput: unknown): SiteContent {
     ),
     instagramUrl: safeUrl(input.instagramUrl ?? ""),
     facebookUrl: safeUrl(input.facebookUrl ?? ""),
+    cookieNotice: (() => {
+      const cookieInput = asRecord(input.cookieNotice);
+      const def = defaults.cookieNotice;
+      return {
+        enabled:
+          "enabled" in cookieInput ? Boolean(cookieInput.enabled) : def.enabled,
+        bannerText: textValue(cookieInput.bannerText ?? def.bannerText, 600),
+        acceptLabel: textValue(cookieInput.acceptLabel ?? def.acceptLabel, 60),
+        declineLabel: textValue(
+          cookieInput.declineLabel ?? def.declineLabel,
+          60,
+        ),
+        privacyLinkLabel: textValue(
+          cookieInput.privacyLinkLabel ?? def.privacyLinkLabel,
+          120,
+        ),
+        privacyTitle: textValue(
+          cookieInput.privacyTitle ?? def.privacyTitle,
+          180,
+        ),
+        privacyBody: textValue(
+          cookieInput.privacyBody ?? def.privacyBody,
+          3000,
+        ),
+      };
+    })(),
+    holidayHours: (() => {
+      const holidayInput = asRecord(input.holidayHours);
+      const def = defaults.holidayHours;
+      return {
+        title: textValue(holidayInput.title ?? def.title, 180),
+        text: textValue(holidayInput.text ?? def.text, 3000),
+        imageUrl: safeUrl(holidayInput.imageUrl ?? def.imageUrl),
+      };
+    })(),
+    uiTexts: (() => {
+      const providedUi = asRecord(input.uiTexts);
+      const uiTexts: Record<string, string> = {};
+      for (const [key, val] of Object.entries(providedUi)) {
+        if (/^[a-zA-Z0-9_.-]{1,120}$/.test(key)) {
+          const cleaned = textValue(val, 2000);
+          if (cleaned !== "") {
+            uiTexts[key] = cleaned;
+          }
+        }
+      }
+      return uiTexts;
+    })(),
+    offeringsSeededV2: true,
   };
+
+  if (input.offeringsSeededV2 !== true) {
+    const defaultById = new Map(defaults.offerings.map((item) => [item.id, item]));
+    const seenIds = new Set(content.offerings.map((item) => item.id));
+    for (const item of content.offerings) {
+      if (!item.imageUrl) {
+        const def = defaultById.get(item.id);
+        if (def?.imageUrl) item.imageUrl = def.imageUrl;
+      }
+    }
+    for (const category of ["bakery", "wine", "lunch", "evening"] as const) {
+      let count = content.offerings.filter((item) => item.category === category).length;
+      if (count >= 2) continue;
+      for (const def of defaults.offerings) {
+        if (def.category !== category || seenIds.has(def.id)) continue;
+        content.offerings.push({ ...def });
+        seenIds.add(def.id);
+        count += 1;
+        if (count >= 2) break;
+      }
+    }
+  }
 
   content.translations = normalizeTranslations(
     input.translations,
@@ -612,12 +912,14 @@ function mergeDefaultsDeep(
 }
 
 function mergeSiteContentDefaults(parsed: unknown): SiteContent {
+  const defaults = defaultSiteContent();
   if (!isPlainObject(parsed)) {
-    return defaultSiteContent();
+    return defaults;
   }
+  const wasSeededV2 = parsed.offeringsSeededV2 === true;
   const merged = mergeDefaultsDeep(
     parsed,
-    defaultSiteContent() as unknown as Record<string, unknown>,
+    defaults as unknown as Record<string, unknown>,
   ) as unknown as SiteContent;
   if (Array.isArray(merged.notices)) {
     merged.notices = merged.notices.map((notice) => {
@@ -626,6 +928,32 @@ function mergeSiteContentDefaults(parsed: unknown): SiteContent {
       delete copy.href;
       return copy as unknown as SiteContent["notices"][number];
     });
+  }
+  if (!wasSeededV2 && Array.isArray(merged.offerings)) {
+    const defaultById = new Map(defaults.offerings.map((item) => [item.id, item]));
+    const seenIds = new Set(merged.offerings.map((item) => item.id));
+    merged.offerings = merged.offerings.map((item) => {
+      if (!item || typeof item !== "object") return item;
+      if (!item.imageUrl) {
+        const def = defaultById.get(item.id);
+        if (def?.imageUrl) {
+          return { ...item, imageUrl: def.imageUrl };
+        }
+      }
+      return item;
+    });
+    for (const category of ["bakery", "wine", "lunch", "evening"] as const) {
+      let count = merged.offerings.filter((item) => item.category === category).length;
+      if (count >= 2) continue;
+      for (const def of defaults.offerings) {
+        if (def.category !== category || seenIds.has(def.id)) continue;
+        merged.offerings.push({ ...def });
+        seenIds.add(def.id);
+        count += 1;
+        if (count >= 2) break;
+      }
+    }
+    merged.offeringsSeededV2 = true;
   }
   return merged;
 }
@@ -939,7 +1267,7 @@ function requireAdmin(
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 },
+  limits: { fileSize: 10 * 1024 * 1024 },
 });
 
 function detectImageExtension(buffer: Buffer): {
@@ -979,6 +1307,46 @@ const UPLOAD_MIME_BY_EXT: Record<string, string> = {
   webp: "image/webp",
 };
 
+function extractUploadFilename(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const match = /^\/uploads\/([a-f0-9]+\.(?:jpg|jpeg|png|webp))$/.exec(
+    value.trim(),
+  );
+  return match ? match[1] : null;
+}
+
+function collectReferencedUploads(
+  value: unknown,
+  collected = new Set<string>(),
+): Set<string> {
+  if (typeof value === "string") {
+    const filename = extractUploadFilename(value);
+    if (filename) collected.add(filename);
+    return collected;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectReferencedUploads(item, collected);
+    }
+    return collected;
+  }
+  if (value && typeof value === "object") {
+    for (const item of Object.values(value)) {
+      collectReferencedUploads(item, collected);
+    }
+  }
+  return collected;
+}
+
+function deleteUploadFile(uploadsDir: string, filename: string): void {
+  if (!/^[a-f0-9]+\.(jpg|jpeg|png|webp)$/.test(filename)) return;
+  try {
+    unlinkSync(path.join(uploadsDir, filename));
+  } catch {
+    // Ignore already removed files.
+  }
+}
+
 async function startServer() {
   const app = express();
   const projectRoot = path.resolve(import.meta.dirname, "..");
@@ -987,8 +1355,9 @@ async function startServer() {
   mkdirSync(uploadsDir, { recursive: true });
   const db = initPreviewDatabase(path.join(dataDir, "preview.sqlite"));
 
+  app.set("trust proxy", 1);
   app.use(cookieParser());
-  app.use(express.json({ limit: "1mb" }));
+  app.use(express.json({ limit: "2mb" }));
 
   // CMS API
   app.get("/cms-api/site", (_req, res) => {
@@ -1091,7 +1460,7 @@ async function startServer() {
     res.json(content);
   });
 
-  app.put("/cms-api/admin/site", (req, res) => {
+  const handleSaveSite = (req: Request, res: Response) => {
     const { session } = getOrCreateSession(db, req, res);
     if (!requireCsrf(req, session)) {
       res.status(403).json({
@@ -1101,8 +1470,16 @@ async function startServer() {
     }
     if (!requireAdmin(db, res, session)) return;
     try {
+      const { content: previousContent } = readSiteContentData(db);
       const normalized = normalizeSiteContent(req.body);
       saveSiteContent(db, normalized);
+      const previousUploads = collectReferencedUploads(previousContent);
+      const nextUploads = collectReferencedUploads(normalized);
+      for (const filename of previousUploads) {
+        if (!nextUploads.has(filename)) {
+          deleteUploadFile(uploadsDir, filename);
+        }
+      }
       res.json(normalized);
     } catch (error) {
       const status =
@@ -1116,7 +1493,9 @@ async function startServer() {
             : "Obsah sa nepodarilo uložiť.",
       });
     }
-  });
+  };
+  app.put("/cms-api/admin/site", handleSaveSite);
+  app.post("/cms-api/admin/site", handleSaveSite);
 
   app.put("/cms-api/admin/password", (req, res) => {
     const { session } = getOrCreateSession(db, req, res);
@@ -1160,7 +1539,8 @@ async function startServer() {
 
   app.post(
     "/cms-api/admin/upload",
-    (req, res, next) => {
+    upload.single("image"),
+    (req, res) => {
       const { session } = getOrCreateSession(db, req, res);
       if (!requireCsrf(req, session)) {
         res.status(403).json({
@@ -1170,10 +1550,6 @@ async function startServer() {
         return;
       }
       if (!requireAdmin(db, res, session)) return;
-      next();
-    },
-    upload.single("image"),
-    (req, res) => {
       if (!req.file) {
         res
           .status(422)
@@ -1189,6 +1565,14 @@ async function startServer() {
       }
       const filename = `${crypto.randomBytes(16).toString("hex")}.${detected.ext}`;
       writeFileSync(path.join(uploadsDir, filename), req.file.buffer);
+      const previousFilename = extractUploadFilename(req.body?.previousUrl);
+      if (previousFilename && previousFilename !== filename) {
+        const { content: savedContent } = readSiteContentData(db);
+        const savedUploads = collectReferencedUploads(savedContent);
+        if (!savedUploads.has(previousFilename)) {
+          deleteUploadFile(uploadsDir, previousFilename);
+        }
+      }
       res.status(201).json({ url: `/uploads/${filename}` });
     },
   );
@@ -1201,7 +1585,7 @@ async function startServer() {
       "code" in err &&
       (err as { code: string }).code === "LIMIT_FILE_SIZE"
     ) {
-      res.status(413).json({ error: "Obrázok môže mať najviac 5 MB." });
+      res.status(413).json({ error: "Obrázok môže mať najviac 10 MB." });
       return;
     }
     next(err);
@@ -1234,6 +1618,27 @@ async function startServer() {
     const { updatedAtDate } = readSiteContentData(db);
     res.setHeader("Content-Type", "application/xml; charset=utf-8");
     res.send(buildSitemapXml(requestOrigin(req), updatedAtDate));
+  });
+
+  app.get("/chleboteka-websupport.zip", (_req, res, next) => {
+    const zipPath = path.resolve(
+      projectRoot,
+      "..",
+      "..",
+      "generated-artifacts",
+      "chleboteka-websupport.zip",
+    );
+    if (!existsSync(zipPath)) {
+      next();
+      return;
+    }
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader(
+      "Content-Disposition",
+      'attachment; filename="chleboteka-websupport.zip"',
+    );
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+    res.send(readFileSync(zipPath));
   });
 
   const publicDir = path.join(projectRoot, "dist", "public");

@@ -18,7 +18,7 @@ type LanguageEditorProps = {
   update: (patch: Partial<SiteContent>) => void;
 };
 
-type ItemCollection = "notices" | "popups" | "offerings" | "menuItems" | "gallery";
+type ItemCollection = "notices" | "popups" | "offerings" | "menuItems" | "gallery" | "jobs";
 
 type TranslationField = {
   key: string;
@@ -187,6 +187,18 @@ export default function LanguageEditor({ content, update }: LanguageEditorProps)
       value: current.gallery[item.id]?.caption || item.caption,
     }],
   }));
+  const jobRows: TranslationRow[] = (content.jobs ?? []).map((item) => ({
+    id: item.id,
+    source: `SK · ${item.title || "Pracovná pozícia"}`,
+    fields: [
+      { key: "title", label: "Názov pozície", value: current.jobs?.[item.id]?.title || item.title },
+      { key: "employmentType", label: "Typ úväzku", value: current.jobs?.[item.id]?.employmentType || item.employmentType },
+      { key: "location", label: "Miesto práce", value: current.jobs?.[item.id]?.location || item.location },
+      { key: "salary", label: "Odmena", value: current.jobs?.[item.id]?.salary || item.salary },
+      { key: "description", label: "Popis", value: current.jobs?.[item.id]?.description || item.description, multiline: true },
+      { key: "requirements", label: "Požiadavky a benefity", value: current.jobs?.[item.id]?.requirements || item.requirements, multiline: true },
+    ],
+  }));
 
   return (
     <div className="editor-stack">
@@ -255,6 +267,14 @@ export default function LanguageEditor({ content, update }: LanguageEditorProps)
               ["aboutText", "Text príbehu", true],
               ["seoTitle", "SEO titulok", false],
               ["seoDescription", "SEO popis", true],
+              ["cookieBannerText", "Cookies lišta – text", true],
+              ["cookieAcceptLabel", "Cookies lišta – tlačidlo Súhlasím", false],
+              ["cookieDeclineLabel", "Cookies lišta – tlačidlo Nesúhlasím", false],
+              ["privacyLinkLabel", "Pätička – odkaz Cookies / Osobné údaje", false],
+              ["privacyTitle", "Okno Cookies / Osobné údaje – nadpis", false],
+              ["privacyBody", "Okno Cookies / Osobné údaje – text", true],
+              ["holidayHoursTitle", "Sviatky – nadpis", false],
+              ["holidayHoursText", "Sviatky – text", true],
             ].map(([key, label, multiline]) => (
               <Field
                 key={String(key)}
@@ -293,6 +313,7 @@ export default function LanguageEditor({ content, update }: LanguageEditorProps)
       <TranslationItems title="Ponuka" rows={offeringRows} onChange={(id, key, value) => updateItem("offerings", id, key, value)} />
       <TranslationItems title="Obedové menu" rows={menuRows} onChange={(id, key, value) => updateItem("menuItems", id, key, value)} />
       <TranslationItems title="Galéria" rows={galleryRows} onChange={(id, key, value) => updateItem("gallery", id, key, value)} />
+      <TranslationItems title="Pracovné ponuky" rows={jobRows} onChange={(id, key, value) => updateItem("jobs", id, key, value)} />
     </div>
   );
 }
